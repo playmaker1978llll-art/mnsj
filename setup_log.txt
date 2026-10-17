@@ -1,0 +1,6 @@
+[BOOT] 2026/10/08 ÷‹Àƒ 21:11:14.62 
+================================================
+  One-click env setup: Python + venv + deps
+================================================
+[1/4] Python: C:\Users\46723\AppData\Local\Programs\Python\Python311\python.exe
+[2/4] Rebuilding venv...

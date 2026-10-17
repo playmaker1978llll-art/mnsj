@@ -1,0 +1,23 @@
+# 运行期日志与临时产物（不入库）
+panel/*.log
+panel/templates/_fail.png
+panel/_env_report.txt
+panel/_env_report.json
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 虚拟环境
+.venv/
+
+# 大体积二进制资源：游戏本体与沙盒引擎
+# 如需把它们也纳入版本管理，删除下面两行即可（注意体积很大）
+miniworldLauncher/
+Sandboxie-Plus/
+
+# 本次改动前的快照归档（回滚用，不入库）
+snapshots/
+
+# 便携版 Git（本机安装的 Git for Windows，体积大，不入库）
+tools/

@@ -1,0 +1,13 @@
+{
+ "types": {
+  "keyboard": true,
+  "mouse_left": true,
+  "mouse_right": true,
+  "mouse_move": true,
+  "mouse_middle": false,
+  "wheel": false,
+  "char": false
+ },
+ "auto_refresh": true,
+ "refresh_sec": 3
+}

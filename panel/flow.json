@@ -1,0 +1,139 @@
+[
+ {
+  "name": "进入游戏",
+  "tpl": "进入游戏",
+  "act": "click",
+  "thr": 0.55,
+  "timeout": 180,
+  "until_gone": true,
+  "xy": [
+   0.503,
+   0.717
+  ]
+ },
+ {
+  "name": "关闭广告",
+  "act": "ad_clear",
+  "timeout": 40
+ },
+ {
+  "name": "进入游戏界面",
+  "tpl": "沙盒联机",
+  "act": "wait",
+  "timeout": 150
+ },
+ {
+  "name": "点击沙盒联机",
+  "tpl": "沙盒联机",
+  "act": "click",
+  "timeout": 30,
+  "xy": [
+   0.644,
+   0.7
+  ],
+  "until_gone": true,
+  "until_appear_tpl": "创建按钮",
+  "until_appear_thr": 0.65,
+  "appear_timeout": 15
+ },
+ {
+  "name": "创建按钮",
+  "act": "click_xy",
+  "xy": [
+   0.05,
+   0.88
+  ],
+  "until_appear_tpl": "创建沙盒房间",
+  "until_appear_thr": 0.5,
+  "timeout": 30
+ },
+ {
+  "name": "创建沙盒房间",
+  "act": "click_xy",
+  "xy": [
+   0.38,
+   0.57
+  ],
+  "timeout": 30
+ },
+ {
+  "name": "地图点击(纯坐标)",
+  "act": "click_xy",
+  "xy": [
+   0.72,
+   0.42
+  ],
+  "delay": 3,
+  "timeout": 20
+ },
+ {
+  "name": "选择地图",
+  "act": "click_xy",
+  "xy": [
+   0.752,
+   0.859
+  ],
+  "timeout": 60
+ },
+ {
+  "name": "人数滑块拉满",
+  "act": "drag",
+  "frm": [
+   0.315,
+   0.448
+  ],
+  "to": [
+   0.468,
+   0.448
+  ],
+  "timeout": 20
+ },
+ {
+  "name": "标签入口",
+  "act": "click_xy",
+  "xy": [
+   0.34,
+   0.55
+  ],
+  "timeout": 30
+ },
+ {
+  "name": "多人生成",
+  "act": "click_xy",
+  "xy": [
+   0.235,
+   0.715
+  ],
+  "timeout": 20
+ },
+ {
+  "name": "快建房",
+  "act": "click_xy",
+  "xy": [
+   0.315,
+   0.715
+  ],
+  "timeout": 20
+ },
+ {
+  "name": "标签确定",
+  "act": "click_xy",
+  "xy": [
+   0.745,
+   0.815
+  ],
+  "timeout": 30
+ },
+ {
+  "name": "房间创建",
+  "act": "click_xy",
+  "xy": [
+   0.75,
+   0.81
+  ],
+  "timeout": 30,
+  "until_appear_tpl": "招募",
+  "until_appear_thr": 0.78,
+  "appear_timeout": 8
+ }
+]

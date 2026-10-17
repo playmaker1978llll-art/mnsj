@@ -1,0 +1,41 @@
+{
+  "exe_path": "c:\\Users\\46723\\Downloads\\mnsj\\miniworldLauncher\\Polaris.exe",
+  "click_interval": 10.0,
+  "match_confidence": 0.6,
+  "room_hours": 1.0,
+  "tile_auto": true,
+  "tile_half": true,
+  "auto_restart": true,
+  "auto_flow": true,
+  "start_timeout": 90,
+  "pause_hotkey": "f9",
+  "recruit_dx": 4,
+  "recruit_dy": 0,
+  "tile_shift_cm": 1.0,
+  "auto_recruit": true,
+  "ignore_boxes": [
+    "DefaultBox"
+  ],
+  "win_w": 1620,
+  "win_h": 759,
+  "afk_w": 700,
+  "afk_h": 400,
+  "stop_hotkey": "f8",
+  "sandboxie_dir": "c:\\Users\\46723\\Downloads\\mnsj\\Sandboxie-Plus",
+  "perf_tier": "high",
+  "max_boxes": 5,
+  "run_mode": "full",
+  "game_version": "9.9.9.9",
+  "coord_overrides": {
+    "人数滑块拉满": {
+      "frm": [
+        0.2879,
+        0.4662
+      ],
+      "to": [
+        0.8843,
+        0.4662
+      ]
+    }
+  }
+}
