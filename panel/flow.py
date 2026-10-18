@@ -172,6 +172,7 @@ NOX_STAGES = {"创建沙盒房间", "地图点击(纯坐标)", "选择地图", "
               "多人生成", "快建房", "标签确定", "房间创建"}   # 创建房间阶段：该阶段内停用×关闭按钮检测（退出后自动恢复）
 NUDGE_STEP_PX = 6                                    # 点击未触发下一步：每次将输入光标向下微调的距离(px)
 NUDGE_MAX_PX = 30                                    # 向下微调累计上限：控制在合理视觉范围内，避免过度偏移
+STEP_GAP = 1.0                                       # 每条指令（步骤）之间的固定间隔：1 秒（避免连续操作过快导致界面响应异常）
 
 
 def exec_step(hw, step, thr, timeout=60, log=None, bstate=None):  # 单步骤；返回 ok|skip|fail|stopped（模板优先定位点击，超时可xy兜底，并记录校准偏差）
@@ -390,6 +391,7 @@ def run_loop(box, b, do_flow, log=None):             # 沙盒主循环；返回 
                 if r == "fail": return "step_fail"
                 if not b["on"] or not core.pids(box): return "crash"
                 if at_login(hw, c["match_confidence"]): return "relogin"   # 中途弹回登录界面立即重启该沙盒
+                time.sleep(STEP_GAP)                 # 每条指令间隔 1 秒（步骤间固定间隔；失败/停止/闪退路径不等待，便于快速恢复）
         finally:
             if b.get("_nox"):                        # 阶段标记兜底恢复（如设置变更/中途异常返回/退出循环）
                 b["_nox"] = False
