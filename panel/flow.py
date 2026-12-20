@@ -1,14 +1,18 @@
 # -*- coding: utf-8 -*-
-"""流程引擎 v0.2：启动后按 flow.json 步骤自动识别点击(关广告/建房间/挂机)，闪退任意阶段自动重启。
+"""流程引擎 v0.3：启动后按 flow.json 步骤自动识别点击(关广告/建房间/挂机)，闪退任意阶段自动重启。
 步骤可自由改写：panel\flow.json（模板名对应 templates/ 下采集的图）
+点击输入层（v0.3 重做，解决"自动化抢光标"）：
+  1) 默认(config.input_mode=auto)先向目标窗口 PostMessage 投递鼠标消息：不移动物理光标、不抢前台、不切焦点；
+  2) 步骤校验发现"点了没推进" → 该窗口升级为物理点击（core.click_physical：保存光标→点击→立即还原），
+     累计两个窗口升级后整机降级为物理点击（避免每步都先白点一次）；config.input_mode 可强制 message/physical；
+  3) 拖拽/改窗口尺寸这类必须模拟输入的场景同样保存并还原光标，且把移动拆成固定少量步进（降低移动频率）；
+  4) 所有物理输入前调用 hotkey.note_self_input()，让"用户操作自动暂停"不会把程序自己的动作当成用户接管。
 点击未触发下一步时：自动将输入光标向下微调一小段(≤30px)并持续重试，直到成功识别并进入下一步流程为止；
 该微调仅在本步骤的失败重试中生效（不干扰正常跳转，步骤结束即失效，不影响后续步骤的正常光标定位）"""
 import os, json, time, threading, cv2
 import core, match, capture, popupguard, hotkey, locperm, tasksched, orch
 import adguard
-import pyautogui
 
-pyautogui.PAUSE = 0.02; pyautogui.FAILSAFE = False   # 自动化模式：禁用左上角紧急停止
 import sys
 BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))   # 打包后=exe目录
 CFG = os.path.join(BASE, "config.json")
@@ -94,13 +98,13 @@ def thr_eff(thr, w0):                                # 小窗渲染模糊自适�
     return min(thr, 0.62) if 0 < w0 < 1100 else thr
 
 
-def focus(hw):                                       # 激活游戏窗口（纯API优先；被前台锁拒绝时点标题栏兜底）
-    core._u.ShowWindow(hw, 9)                         # SW_RESTORE
-    core._u.keybd_event(0x12, 0, 0, 0); core._u.SetForegroundWindow(hw); core._u.keybd_event(0x12, 0, 2, 0)
-    time.sleep(0.12)
-    if core._u.GetForegroundWindow() != hw:
-        x, y, w, _ = core.win_rect(hw)
-        pyautogui.click(x + w // 2, y + 10); time.sleep(0.12)
+def focus(hw):                                       # 激活游戏窗口：纯 API 优先；被前台锁拒绝时才模拟一次点击并立刻还原光标
+    if core.force_foreground(hw): return True
+    x, y, w, _ = core.win_rect(hw)
+    if not (w > 100): return False
+    hotkey.note_self_input()                          # 声明这条物理点击属于程序自身（不触发"用户接管暂停"）
+    try: return core.click_physical(x + w // 2, y + 10)
+    finally: hotkey.note_self_input()
 
 
 def _chrome_zone(x0, y0, w0, h0, px, py):            # 窗口标题栏/右上角关闭(×)高危区判定：命中与点击一律拦截（光标异常防护核心）
@@ -138,37 +142,114 @@ def _pause_wait(hw, log=None, bstate=None):          # 暂停待命等待（F9�
     return True
 
 
-def click_abs(hw, x, y, top=True):                   # 点击前临时置顶防遮挡（点完恢复），focus失败点标题栏兜底
+# ---------- 输入层：消息点击优先 / 物理点击兜底（物理操作一律保存并还原光标） ----------
+_INPUT_LK = threading.Lock()
+_PHYS_HW = set()                                     # 需要改用物理点击的窗口句柄（消息点击未被游戏响应）
+_PHYS_ALL = False                                    # 全局降级：整机游戏都不响应窗口消息
+_ESC_N = 0                                           # 升级次数（两次即全局降级，避免每步都先白点一次）
+_MODE_CACHE = {"t": 0.0, "v": "auto"}                # input_mode 缓存：挂机每秒点击，不重复读配置文件
+
+
+def _input_mode():                                   # config.input_mode：auto(默认)/message/physical（2秒缓存）
+    now = time.time()
+    if now - _MODE_CACHE["t"] < 2.0: return _MODE_CACHE["v"]
+    try: v = str(cfg().get("input_mode") or "auto").lower()
+    except Exception: v = "auto"
+    _MODE_CACHE.update(t=now, v=v)
+    return v
+
+
+def _phys_needed(hw):                                # 该窗口是否必须走物理点击
+    with _INPUT_LK: return _PHYS_ALL or hw in _PHYS_HW
+
+
+def escalate(hw, why=""):                            # 消息点击未能推进流程 → 升级为物理点击；返回 ""/"window"/"global"
+    global _PHYS_ALL, _ESC_N
+    with _INPUT_LK:
+        if _PHYS_ALL or hw in _PHYS_HW: return ""
+        _PHYS_HW.add(hw); _ESC_N += 1
+        _PHYS_ALL = _ESC_N >= 2
+        level = "global" if _PHYS_ALL else "window"
+    STATS["escalated"] += 1
+    STATS["escalate_why"].append({"why": why, "level": level})
+    return level
+
+
+def input_state():                                   # 输入层状态快照（面板/报告用）
+    with _INPUT_LK:
+        return {"mode": _input_mode(), "physical_all": _PHYS_ALL,
+                "physical_windows": len(_PHYS_HW), "escalations": _ESC_N}
+
+
+def _escalate_log(hw, L, name):                      # 升级为物理点击 + 明确日志（只在新升级时输出一条）
+    lv = escalate(hw, name)
+    if lv == "global":
+        L("%s: 窗口消息点击连续未推进流程 → 已全局切换为物理点击（每次点击后自动还原光标）" % name)
+    elif lv == "window":
+        L("%s: 窗口消息点击未推进流程 → 本窗口改用物理点击（每次点击后自动还原光标）" % name)
+    return lv
+
+
+needs_physical = _phys_needed                        # 对外别名：调用方据此判断"是否必须激活窗口（会抢前台）"
+
+
+def click_abs(hw, x, y, top=True):
+    """点击（含全部防护）。消息优先 → 物理兜底；返回 True=已执行，False=被拦截/窗口失效/暂停（调用方不得计成功）。
+    · 消息路径：PostMessage 投递鼠标消息，物理光标零移动、不抢前台、不切焦点（自动化可后台进行）；
+    · 物理路径：core.click_physical 保存原光标位置 → 一次跳转点击 → 立即还原（尽量不打扰用户）。"""
     if hotkey.paused(): return False                 # 快捷键暂停待命：不点击/不抢焦点/不置顶，释放光标控制
     r = core.win_rect(hw)
     if not (r[2] > 100 and r[3] > 100): return False # 窗口失效不点
-    if _chrome_zone(r[0], r[1], r[2], r[3], x, y): return False   # 标题栏/关闭×绝对禁区：任何调用路径都不点（光标异常防护）
+    if _chrome_zone(r[0], r[1], r[2], r[3], x, y): return False   # 标题栏/关闭×绝对禁区：任何调用路径都不点
     tasksched.op_start(pause_check=hotkey.paused)    # 调度闸门：按优先级让行（上限等待，绝不死锁）
+    mode = _input_mode()
     try:
         if top: core._u.SetWindowPos(hw, -1, 0, 0, 0, 0, 0x0013)  # HWND_TOPMOST|NOSIZE|NOMOVE|NOACTIVATE
-        focus(hw); time.sleep(0.08)
-        pyautogui.click(int(x), int(y)); time.sleep(0.1)
-        if top: core._u.SetWindowPos(hw, -2, 0, 0, 0, 0, 0x0013)  # HWND_NOTOPMOST 恢复
+        try:
+            if mode != "physical" and not _phys_needed(hw):
+                if core.post_click(hw, x, y):
+                    STATS["msg_click"] += 1; STATS["last_ch"] = "message"
+                    return True                      # 消息点击已投递：不动物理光标
+                STATS["msg_fail"] += 1
+                escalate(hw, "鼠标消息投递失败")
+            hotkey.note_self_input()                 # 物理输入宽限：程序自身动作不判为用户接管
+            try:
+                focus(hw); time.sleep(0.05)
+                ok = core.click_physical(x, y)
+                if ok: STATS["phys_click"] += 1; STATS["last_ch"] = "physical"
+                time.sleep(0.05)
+                return ok
+            finally:
+                hotkey.note_self_input()             # 覆盖"还原光标"这次移动，避免误触接管暂停
+        finally:
+            if top: core._u.SetWindowPos(hw, -2, 0, 0, 0, 0, 0x0013)  # HWND_NOTOPMOST 恢复
     finally:
         tasksched.op_end()
+
+
 def click_rel(hw, rx, ry, ny=0):                     # 比例坐标点击；ny=光标向下微调像素（仅"点击未触发下一步"重试时使用，默认0=常规定位）
     if hotkey.paused(): return
     x0, y0, w, h = core.win_rect(hw)
     click_abs(hw, x0 + w * rx, y0 + h * ry + ny)
 
 
-def drag_rel(hw, r1, r2):                            # 比例坐标拖动（人数滑块拉到最右）；拖前临时置顶
+def drag_rel(hw, r1, r2):                            # 比例坐标拖动（人数滑块拉到最右）；拖前临时置顶，结束后光标还原
     if hotkey.paused(): return
     x0, y0, w, h = core.win_rect(hw)
-    core._u.SetWindowPos(hw, -1, 0, 0, 0, 0, 0x0013)
-    focus(hw)
-    pyautogui.moveTo(x0 + w * r1[0], y0 + h * r1[1], 0.15)
-    pyautogui.dragTo(x0 + w * r2[0], y0 + h * r2[1], 1.0)
-    core._u.SetWindowPos(hw, -2, 0, 0, 0, 0, 0x0013)
+    p1 = (x0 + w * r1[0], y0 + h * r1[1]); p2 = (x0 + w * r2[0], y0 + h * r2[1])
+    hotkey.note_self_input(2.5)                      # 拖动是持续输入：宽限时间按拖动时长放宽
+    try:
+        core._u.SetWindowPos(hw, -1, 0, 0, 0, 0, 0x0013)
+        focus(hw)
+        core.drag_physical(p1, p2)                   # 固定少量步进 + 结束后还原光标
+    finally:
+        core._u.SetWindowPos(hw, -2, 0, 0, 0, 0, 0x0013)
+        hotkey.note_self_input()
 
 
 STATS = {"steps": {}, "tpl_hit": 0, "blind": 0, "fallback": 0, "popups": 0, "dev": [],
-         "recruit_ticks": 0, "recruit_clicks": 0, "paused_ticks": 0, "recruit_blocked": 0, "nudge": 0}   # 运行统计（无人值守运行报告用）
+         "recruit_ticks": 0, "recruit_clicks": 0, "paused_ticks": 0, "recruit_blocked": 0, "nudge": 0,
+         "msg_click": 0, "phys_click": 0, "msg_fail": 0, "escalated": 0, "escalate_why": [], "last_ch": ""}   # 输入层统计（报告用）
 NOX_STAGES = {"创建沙盒房间", "地图点击(纯坐标)", "选择地图", "人数滑块拉满", "标签入口",
               "多人生成", "快建房", "标签确定", "房间创建"}   # 创建房间阶段：该阶段内停用×关闭按钮检测（退出后自动恢复）
 NUDGE_STEP_PX = 6                                    # 点击未触发下一步：每次将输入光标向下微调的距离(px)
@@ -232,6 +313,7 @@ def exec_step(hw, step, thr, timeout=60, log=None, bstate=None):  # 单步骤；
                     thr2 = step.get("until_gone_thr", 0.7)
                     for _ in range(step.get("timeout", 30)):
                         if match.find_ms(capture.snap(hw, True), gone, thr2) is None: return "ok"
+                        _escalate_log(hw, L, step.get("name", "?"))
                         ny = min(ny + NUDGE_STEP_PX, NUDGE_MAX_PX); STATS["nudge"] += 1
                         L("%s: 点击未触发下一步(目标未消失)，光标向下微调+%dpx 重试" % (step.get("name", "?"), ny))
                         click_rel(hw, *step["xy"], ny); time.sleep(2)
@@ -241,6 +323,7 @@ def exec_step(hw, step, thr, timeout=60, log=None, bstate=None):  # 单步骤；
                 if ap is not None:
                     for _ in range(step.get("appear_timeout") or step.get("timeout", 30)):
                         if match.find_ms(capture.snap(hw, True), ap, step.get("until_appear_thr", 0.5)): return "ok"
+                        _escalate_log(hw, L, step.get("name", "?"))
                         ny = min(ny + NUDGE_STEP_PX, NUDGE_MAX_PX); STATS["nudge"] += 1
                         L("%s: 点击未触发下一步(目标未出现)，光标向下微调+%dpx 重试" % (step.get("name", "?"), ny))
                         click_rel(hw, *step["xy"], ny); time.sleep(2)
@@ -285,11 +368,13 @@ def exec_step(hw, step, thr, timeout=60, log=None, bstate=None):  # 单步骤；
                     for _ in range(step.get("appear_timeout", 12)):
                         if ap is not None and match.find_ms(capture.snap(hw, True), ap, step.get("until_appear_thr", 0.5)): return "ok"
                         time.sleep(1)
+                    _escalate_log(hw, L, step.get("name", "?"))
                     ny = min(ny + NUDGE_STEP_PX, NUDGE_MAX_PX); STATS["nudge"] += 1
                     L("%s: 点击未触发下一步(目标未出现)，光标向下微调+%dpx 重试" % (step.get("name", "?"), ny))
                     continue
                 if step.get("until_gone"):            # 推进校验：点完按钮必须消失才算成功，否则光标向下微调重试
                     if match.find_ms(capture.snap(hw, True), tpl, step.get("thr", thr)) is None: return "ok"
+                    _escalate_log(hw, L, step.get("name", "?"))
                     ny = min(ny + NUDGE_STEP_PX, NUDGE_MAX_PX); STATS["nudge"] += 1
                     L("%s: 点击未触发下一步(目标未消失)，光标向下微调+%dpx 重试" % (step.get("name", "?"), ny))
                     continue
@@ -304,8 +389,10 @@ def exec_step(hw, step, thr, timeout=60, log=None, bstate=None):  # 单步骤；
             click_rel(hw, *step["xy"]); time.sleep(2)
             if step.get("until_gone"):
                 if match.find_ms(capture.snap(hw, True), tpl, step.get("thr", thr)) is None: return "ok"
+                _escalate_log(hw, L, step.get("name", "?"))
                 return "fail"
             return "ok"
+        _escalate_log(hw, L, step.get("name", "?"))  # 整步失败：先记升级（下一轮/后续步骤不再先白点消息）
         return "fail"
     return "skip"                                   # 模板缺失：跳过该步继续
 
@@ -333,17 +420,17 @@ def hit_test(hw):                                # WM_NCHITTEST：右下角是�
     return core._u.SendMessageW(hw, 0x0084, 0, ((r[3] - 3) & 0xFFFF) << 16 | (r[2] - 3)) == 17
 
 
-def drag_resize(hw, tw, th, secs=2):             # 兜底：鼠标按住右下角边缘拖拽改尺寸（先HITTEST校验，2秒平滑拖）
+def drag_resize(hw, tw, th):                     # 兜底：拖右下角边缘改尺寸（先HITTEST校验；固定少量步进 + 结束后光标还原）
     x, y, w, h = core.win_rect(hw)
     if abs(w - tw) < 20 and abs(h - th) < 20: return
-    focus(hw)
-    if not hit_test(hw): return
-    pyautogui.moveTo(x + w - 3, y + h - 3, 0.3)
-    pyautogui.mouseDown()
-    steps = max(6, int(secs / 0.05))
-    for i in range(1, steps + 1):
-        pyautogui.moveTo(x + w + (tw - w) * i / steps, y + h + (th - h) * i / steps, 0.05)
-    pyautogui.mouseUp(); time.sleep(0.6)
+    hotkey.note_self_input(2.5)
+    try:
+        focus(hw)
+        if not hit_test(hw): return
+        core.drag_physical((x + w - 3, y + h - 3), (x + tw, y + th), steps=12, hold=0.03)
+        time.sleep(0.4)
+    finally:
+        hotkey.note_self_input()
 
 
 def set_size(hw, w, h):                          # 后台直接改窗口尺寸（DPI修复后SetWindowPos有效）；失败拖拽兜底

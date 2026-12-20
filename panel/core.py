@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Sandboxie 控制层（纯 CLI 版）：启动/终止/清沙/列PID/沙盒枚举/窗口查找与副屏平铺。不依赖 SbieDll，无需管理员。"""
-import ctypes, subprocess, os, re
+import ctypes, subprocess, os, re, time
 from ctypes import wintypes
 
 try: ctypes.windll.shcore.SetProcessDpiAwareness(2)   # 每显示器DPI感知：窗口/截图/点击坐标统一为物理像素
@@ -109,6 +109,7 @@ def clean(box):                              # 清空沙盒内容（慎用：会
 
 
 _u = ctypes.windll.user32
+_k = ctypes.windll.kernel32
 
 
 class MONITORINFO(ctypes.Structure):
@@ -180,3 +181,126 @@ def tile(hwnds, w=1000, h=600):              # 网格：右下角起、右到左
         x = wx + max(0, sw - (c + 1) * w)    # 从右下角起：同行向左延展
         y = max(wy, wy + max(0, sh - (r + 1) * h) - lift)   # 一行排满向上换行 + 整体上移1厘米（不越出工作区顶部）
         _u.SetWindowPos(hw, None, x, y, w, h, 0x0014)  # NOZORDER|NOACTIVATE
+
+
+# ---------- 输入层：窗口消息优先、物理输入兜底（物理操作一律保存并恢复光标） ----------
+WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0200, 0x0201, 0x0202
+MK_LBUTTON = 0x0001
+MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
+
+
+def _h(hw):                                  # 句柄统一按指针传：避免 64 位下 HWND 被当成 int 截断
+    return ctypes.c_void_p(int(hw)) if hw else None
+
+
+def _lp(x, y):                               # MAKELPARAM（客户区坐标 → lParam）
+    return wintypes.LPARAM(((int(y) & 0xFFFF) << 16) | (int(x) & 0xFFFF))
+
+
+def cursor_pos():                            # 当前物理光标位置 (x,y)；失败返回 None
+    try:
+        p = wintypes.POINT()
+        return (int(p.x), int(p.y)) if _u.GetCursorPos(ctypes.byref(p)) else None
+    except Exception:
+        return None
+
+
+def set_cursor(x, y):                        # 直接设置物理光标位置（不产生移动轨迹，抢光标感最低）
+    try: return bool(_u.SetCursorPos(int(x), int(y)))
+    except Exception: return False
+
+
+def screen_to_client(hw, sx, sy):            # 屏幕坐标 → 目标窗口客户区坐标；不可映射返回 None
+    try:
+        if not _u.IsWindow(_h(hw)): return None
+        pt = wintypes.POINT(int(sx), int(sy))
+        if not _u.ScreenToClient(_h(hw), ctypes.byref(pt)): return None
+        r = wintypes.RECT()
+        if not _u.GetClientRect(_h(hw), ctypes.byref(r)): return None
+        if r.right <= 0 or r.bottom <= 0: return None
+        if not (0 <= pt.x < r.right and 0 <= pt.y < r.bottom): return None   # 点不在客户区：不投递
+        return int(pt.x), int(pt.y)
+    except Exception:
+        return None
+
+
+def post_click(hw, sx, sy, hold=0.03):
+    """向目标窗口投递鼠标消息（WM_MOUSEMOVE + WM_LBUTTONDOWN/UP）：不移动物理光标、不抢前台。
+    返回 True=消息已成功投递（游戏是否响应由流程的模板校验判定，不响应时由调用方降级为物理点击）。"""
+    try:
+        p = screen_to_client(hw, sx, sy)
+        if not p: return False
+        lp = _lp(p[0], p[1])
+        if not _u.PostMessageW(_h(hw), WM_MOUSEMOVE, 0, lp): return False
+        if not _u.PostMessageW(_h(hw), WM_LBUTTONDOWN, MK_LBUTTON, lp): return False
+        time.sleep(hold)
+        _u.PostMessageW(_h(hw), WM_LBUTTONUP, 0, lp)
+        return True
+    except Exception:
+        return False
+
+
+def click_physical(sx, sy, hold=0.04, restore=True):
+    """物理点击（确实必须模拟输入时使用）：保存原光标位置 → 一次跳转点击 → 立即恢复原位。
+    与 pyautogui 的"移动轨迹+点击"相比，光标只跳 2 次且不在目标上停留，尽量不打扰用户。"""
+    pos = cursor_pos() if restore else None
+    try:
+        if not set_cursor(sx, sy): return False
+        cur = cursor_pos()                            # 光标没到位（被锁屏/权限拦截）宁可不点，避免点到错误位置
+        if cur and (abs(cur[0] - int(sx)) > 2 or abs(cur[1] - int(sy)) > 2): return False
+        time.sleep(0.02)
+        _u.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        time.sleep(hold)
+        _u.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        return True
+    except Exception:
+        return False
+    finally:
+        if pos: set_cursor(*pos)             # 无论成功失败都还原光标（用户视角"光标没被抢走"）
+
+
+def drag_physical(p1, p2, steps=10, hold=0.02, restore=True):
+    """物理拖动（人数滑块等必须拖拽的场景）：同样保存/恢复光标，并把移动拆成固定少量步进
+    （原 pyautogui 按时间连续插值，移动频率高、抢光标感强）。"""
+    pos = cursor_pos() if restore else None
+    try:
+        if not set_cursor(p1[0], p1[1]): return False
+        cur = cursor_pos()                            # 起点没到位：不做拖动（避免拖到错误控件/误改窗口）
+        if cur and (abs(cur[0] - int(p1[0])) > 2 or abs(cur[1] - int(p1[1])) > 2): return False
+        time.sleep(0.05)
+        _u.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        time.sleep(hold)
+        for i in range(1, max(1, int(steps)) + 1):
+            x = p1[0] + (p2[0] - p1[0]) * i / steps
+            y = p1[1] + (p2[1] - p1[1]) * i / steps
+            set_cursor(x, y); time.sleep(hold)
+        _u.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        return True
+    except Exception:
+        return False
+    finally:
+        if pos: set_cursor(*pos)
+
+
+def force_foreground(hw):
+    """把目标窗口切到前台（纯 API：AttachThreadInput 绕过前台锁 + BringWindowToTop），不模拟鼠标点击。
+    返回 True=已在前台。仅在物理点击前需要，消息点击路径完全不调用（不抢焦点）。"""
+    try:
+        if not hw or not _u.IsWindow(_h(hw)): return False
+        _u.ShowWindow(_h(hw), 9)                       # SW_RESTORE
+        tgt = int(hw) & 0xFFFFFFFF                     # 统一按 32 位句柄比较（默认 restype 会按有符号截断）
+        if (int(_u.GetForegroundWindow() or 0) & 0xFFFFFFFF) == tgt: return True
+        fg = int(_u.GetForegroundWindow() or 0) & 0xFFFFFFFF
+        tid_cur = _k.GetCurrentThreadId()
+        tid_fg = _u.GetWindowThreadProcessId(_h(fg), None) if fg else 0
+        attached = False
+        if tid_fg and tid_fg != tid_cur:
+            attached = bool(_u.AttachThreadInput(tid_cur, tid_fg, True))
+        try:
+            _u.BringWindowToTop(_h(hw))
+            _u.SetForegroundWindow(_h(hw))
+        finally:
+            if attached: _u.AttachThreadInput(tid_cur, tid_fg, False)
+        return (int(_u.GetForegroundWindow() or 0) & 0xFFFFFFFF) == tgt
+    except Exception:
+        return False

@@ -165,8 +165,12 @@ def _click_one(name, st):                    # 单窗口：切换→防抖→定
     if f.hotkey.paused(): _log("（已暂停F9）跳过本窗口点击，轮流招募挂起"); return
     if not locperm.acquire("挂机中", True) or not locperm.use():
         _log("→ %s 跳过：位置权限未获取（仅招募阶段授予）" % name); return
-    _log("→ 切换 %s（激活窗口），防抖 %.1fs 后定位招募UI" % (name, SETTLE_SEC))
-    f.focus(hw)                              # ① 窗口切换（激活/置顶）
+    phys = f.needs_physical(hw)              # 消息点击路径不需要激活窗口（不抢前台、不打断用户）
+    if phys:
+        _log("→ 切换 %s（物理点击模式：激活窗口），防抖 %.1fs 后定位招募UI" % (name, SETTLE_SEC))
+        f.focus(hw)                          # ① 窗口切换（激活/置顶）
+    else:
+        _log("→ %s（消息点击模式：不激活窗口、不移动光标），防抖 %.1fs 后定位招募UI" % (name, SETTLE_SEC))
     time.sleep(SETTLE_SEC)                   # ② 防抖：等待切换后的界面稳定
     x0, y0, w0, h0 = f.core.win_rect(hw)
     if not (w0 > 100 and h0 > 100): _log("→ %s 跳过：窗口尺寸异常" % name); return
@@ -200,7 +204,9 @@ def _click_one(name, st):                    # 单窗口：切换→防抖→定
         _log("→ %s 点击未生效（被拦截/窗口失效），未计入成功 (点(%d,%d))" % (name, px, py)); return
     _last_pt[name] = (px, py)
     f.STATS["recruit_clicks"] += 1
-    _log("→ %s 招募点击成功 score=%.2f 点击点(%d,%d)（累计第%d次）" % (name, m[2], px, py, f.STATS["recruit_clicks"]))
+    ch = "窗口消息投递" if f.STATS.get("last_ch") == "message" else "物理点击(光标已还原)"
+    _log("→ %s 招募点击已执行（%s）score=%.2f 点击点(%d,%d)（累计第%d次）"
+         % (name, ch, m[2], px, py, f.STATS["recruit_clicks"]))
 
 
 def _step():

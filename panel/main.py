@@ -71,7 +71,8 @@ def norm_exe(p):                                                 # 游戏EXE自�
 
 DEF = {"exe_path": _local_exe(), "click_interval": 1.0, "match_confidence": 0.5,
        "room_hours": 2.0, "tile_auto": True, "tile_half": True, "auto_restart": True, "auto_flow": True, "start_timeout": 90,
-       "pause_hotkey": hotkey.DEFAULT, "recruit_dx": 0, "recruit_dy": 0, "tile_shift_cm": 1.0, "auto_recruit": True, "ignore_boxes": ["DefaultBox"]}
+       "pause_hotkey": hotkey.DEFAULT, "recruit_dx": 0, "recruit_dy": 0, "tile_shift_cm": 1.0, "auto_recruit": True,
+       "ignore_boxes": ["DefaultBox"], "input_mode": "auto", "auto_pause_input": True}
 cfg = DEF | (json.load(open(CFG, encoding="utf-8")) if os.path.exists(CFG) else {})
 _old_exe = str(cfg.get("exe_path") or "")
 cfg["exe_path"] = norm_exe(_old_exe)
@@ -162,6 +163,8 @@ class Panel(QWidget):
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh); self.timer.start(500)
         x, y, _, _ = core.workspace(); self.move(x + 40, y + 40)   # 面板显示在副屏（无副屏则主屏）
         self._hotkey(); self.refresh()
+        log("面板", "自动化输入方式：%s（auto=优先向游戏窗口发鼠标消息，不动物理光标；游戏不响应时自动降级物理点击并还原光标）"
+            % str(cfg.get("input_mode") or "auto"))
         popupguard.start(log)                    # 默认随程序启动生效：自动关闭沙盒「文件恢复」弹窗（非侵入式监听）
         tasksched.bind(lambda: dict(st), steps_n=len(flow.load_flow()))   # 多窗口调度：每秒追踪全部窗口进度/阶段/光标占用
         tasksched.start()                        # 优先级排序/防抖动/死锁保护；调整日志见 panel/_sched.log
@@ -325,9 +328,13 @@ class Panel(QWidget):
         hint.setStyleSheet("color:#B08A5A;font-size:11px;"); hint.setWordWrap(True); v.addWidget(hint)
         grid2 = QGridLayout(); grid2.setHorizontalSpacing(10); grid2.setVerticalSpacing(6)
         for i, (key, txt) in enumerate((("tile_auto", "自动平铺"), ("tile_half", "缩小一半"), ("auto_restart", "闪退自动重启"),
-                                        ("auto_flow", "自动流程"), ("auto_recruit", "自动招募"))):
+                                        ("auto_flow", "自动流程"), ("auto_recruit", "自动招募"),
+                                        ("auto_pause_input", "用户操作自动暂停"))):
             c = QCheckBox(txt); c.setChecked(bool(cfg.get(key)))
-            c.toggled.connect(lambda val, k=key: (cfg.__setitem__(k, val), self.save_cfg()))
+            if key == "auto_pause_input":
+                c.setToolTip("开启后：检测到真实鼠标/键盘操作（非本程序模拟）立即暂停全部自动化并释放光标，"
+                             "按暂停快捷键恢复；关闭则只受暂停快捷键控制")
+            c.toggled.connect(lambda val, k=key: self._on_opt(k, val))
             grid2.addWidget(c, i // 2, i % 2)
         v.addLayout(grid2)
         v.addSpacing(4)
@@ -444,6 +451,16 @@ class Panel(QWidget):
         return f
 
     # ---------- 交互逻辑（与原版一致）----------
+    def _on_opt(self, key, val):               # 设置区开关：写配置 + 立即生效（用户接管开关需同步到快捷键模块）
+        cfg[key] = val; self.save_cfg()
+        if key == "auto_pause_input":
+            try:
+                hotkey.set_takeover(enabled=bool(val), busy=lambda: any(b["on"] for b in st.values()))
+                log("面板", "用户操作自动暂停：%s（检测到真实鼠标/键盘操作即暂停，按 %s 恢复）"
+                    % ("已开启" if val else "已关闭", hotkey.current_disp().upper()))
+            except Exception as e:
+                log("面板", "用户接管开关同步异常（已捕获）：%r" % e)
+
     # ---------- 全局快捷键（hotkey 模块：暂停键 暂停/唤醒 + F8 急停，共用单一监听，后台/最小化均生效）----------
     def _hotkey(self):
         try:                                   # 快捷键初始化整体兜底：任何异常都不得中断面板启动（历史上此处曾因异常导致启动即退出）
@@ -459,10 +476,14 @@ class Panel(QWidget):
             ok = hotkey.start(persist=lambda c: (cfg.__setitem__("pause_hotkey", c), self.save_cfg()),
                               state_cb=self.hk_sig.emit, log=log,
                               stop_combo=cfg.get("stop_hotkey", "f8"), stop_cb=stop_all)
+            hotkey.set_takeover(enabled=bool(cfg.get("auto_pause_input", True)),
+                                busy=lambda: any(b["on"] for b in st.values()))   # 接管检测：仅自动化在跑时判定
             self._hk_refresh_btn()
-            log("面板", "快捷键已就绪：%s 暂停/唤醒 · %s 全局急停（后台/最小化均生效）"
+            log("面板", "快捷键已就绪：%s 暂停/唤醒 · %s 全局急停（系统级热键 + 钩子兜底双通道，面板失焦/最小化/光标不在面板均生效）"
                 % (hotkey.current_disp(), str(cfg.get("stop_hotkey", "f8")).upper()) if ok else
-                "快捷键监听启动失败（需 pip 安装 pynput），界面配置仍可保存")
+                "快捷键启动异常（系统级热键与钩子均不可用），界面配置仍可保存")
+            log("面板", "用户操作自动暂停：%s；退出面板时会自动注销系统热键（不残留占用）"
+                % ("已开启" if cfg.get("auto_pause_input", True) else "已关闭"))
             self._hk_render()
         except Exception as e:
             log("面板", "快捷键模块初始化异常（已捕获，界面配置仍可用）：%r" % e)
@@ -474,10 +495,15 @@ class Panel(QWidget):
             try: log("面板", "快捷键状态刷新异常（已捕获）：%r" % e)
             except Exception: pass
 
-    def _hk_render(self):                      # 状态反馈：光标控制中 / 已暂停等待快捷键唤醒
+    def _hk_render(self):                      # 状态反馈：光标控制中 / 已暂停（用户接管）/ 已暂停等待快捷键唤醒
         try:
             p = hotkey.paused()
-            self.hk_pill.setText("● " + ("已暂停等待快捷键唤醒" if p else "光标控制中"))
+            if p:
+                txt = "● 用户已接管 · 按 %s 恢复" % hotkey.current_disp().upper() if hotkey.paused_reason() == "user" \
+                      else "● 已暂停等待快捷键唤醒"
+            else:
+                txt = "● 光标控制中"
+            self.hk_pill.setText(txt)
             self.hk_pill.setStyleSheet("background:#FFFFFF;color:%s;border:1px solid #E8EAEF;border-radius:13px;"
                                        "padding:5px 14px;font-size:11px;font-weight:600;" % ("#E8833A" if p else "#2FB344"))
         except Exception:
@@ -492,10 +518,14 @@ class Panel(QWidget):
     def _end_capture(self):
         self._capturing = False
         QApplication.instance().removeEventFilter(self)
+        try: hotkey.set_capture(False)          # 捕获结束：恢复系统级热键注册
+        except Exception: pass
 
     def _hk_capture(self):                     # 键位捕获：下一次按键组合即新快捷键（Esc 取消）
         self._capturing = True
         self.hk_btn.setText("请按新快捷键…(Esc取消)")
+        try: hotkey.set_capture(True)           # 捕获期间临时注销系统热键，否则组合被系统吞掉界面收不到
+        except Exception: pass
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, obj, ev):            # 捕获期间的按键解析（Qt键值 → hotkey 组合串）
@@ -613,7 +643,8 @@ class Panel(QWidget):
         try:
             txt = str(b.get("stage") or "-")
             if b.get("on"):
-                if hotkey.paused(): txt = "暂停待命 · " + txt
+                if hotkey.paused():
+                    txt = ("用户接管暂停 · " if hotkey.paused_reason() == "user" else "暂停待命 · ") + txt
                 elif b.get("stage") == "挂机中": txt = txt + " · " + orch.status_short()
             return txt
         except Exception:
@@ -659,6 +690,20 @@ class Panel(QWidget):
         self._apply_game([u.toLocalFile() for u in e.mimeData().urls()])
         e.acceptProposedAction()
 
+    def closeEvent(self, e):                   # 退出：注销系统级热键 + 停止钩子监听（避免退出后仍占用系统快捷键）
+        try: self.timer.stop()
+        except Exception: pass
+        try: hotkey.shutdown("面板关闭")
+        except Exception as ex:
+            try: log("面板", "快捷键释放异常（已忽略）：%r" % ex)
+            except Exception: pass
+        for name in ("sync_win", "cap_win", "coord_win", "rfind_win"):   # 子工具窗口一并关闭（其内部会停止各自的钩子）
+            try:
+                w = getattr(self, name, None)
+                if w is not None: w.close()
+            except Exception: pass
+        super().closeEvent(e)
+
 
 if __name__ == "__main__":
     def _crash_write(tag, t, v, tb):         # 崩溃留证：统一写 panel/_crash.log（追加）
@@ -681,4 +726,6 @@ if __name__ == "__main__":
     except Exception: pass
     _sm = os.path.join(core.sbie_home(), "SandMan.exe")                   # 拉起与服务同版本的沙盒管理界面（已开则单例复用）
     if os.path.exists(_sm): subprocess.Popen([_sm], creationflags=0x08000000)
-    app = QApplication(sys.argv); w = Panel(); w.show(); sys.exit(app.exec())
+    app = QApplication(sys.argv)
+    app.aboutToQuit.connect(lambda: hotkey.shutdown("应用退出"))            # 兜底释放：任何退出路径都不残留热键
+    w = Panel(); w.show(); sys.exit(app.exec())
