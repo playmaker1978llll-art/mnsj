@@ -8,7 +8,8 @@
 - 日志：panel/_locperm.log（获取/释放/拒绝均有据可查）。"""
 import os, time, threading
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+import sys
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 LOGF = os.path.join(BASE, "_locperm.log")
 RECRUIT_STAGE = "挂机中"                      # 唯一允许使用预设位置的业务场景
 

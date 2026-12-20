@@ -10,7 +10,8 @@ import os
 import cv2, numpy as np
 import core, match
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+import sys
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 TPL = os.path.join(BASE, "templates", "广告关闭X.png")
 THR = 0.68                      # 判定阈值（实测正常态最高0.56，裕度充足）
 ROI_TOP = 34                    # 跳过系统标题栏条带（大退按钮所在处，严格排除）

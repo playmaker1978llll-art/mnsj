@@ -11,7 +11,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap, QImage
 import core, capture, flow
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+import sys
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 CFG = os.path.join(BASE, "config.json")
 
 

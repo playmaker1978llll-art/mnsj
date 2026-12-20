@@ -11,7 +11,8 @@
 import os, time, threading
 import match, capture, locperm
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+import sys
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 LOGF = os.path.join(BASE, "_orch.log")
 STABLE_SEC = 3            # 招募UI连续可见秒数（稳定判定，防抖动）
 SETTLE_SEC = 0.6          # 窗口切换(激活/置顶)后 → 定位/点击前的防抖延迟

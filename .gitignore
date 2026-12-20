@@ -21,3 +21,7 @@ snapshots/
 
 # 便携版 Git（本机安装的 Git for Windows，体积大，不入库）
 tools/
+
+# 打包产物（PyInstaller 生成，可随时重建，不入库）
+build/
+dist/

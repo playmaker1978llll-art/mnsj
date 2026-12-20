@@ -3,7 +3,7 @@
 产物：_env_report.txt + _env_report.json（环境检测报告）、_env_adapt.log（适配结果日志）。纯标准库实现：依赖损坏时依然能跑。"""
 import ctypes, importlib.metadata as md, importlib.util, json, os, platform, re, shutil, subprocess, sys, tempfile, time
 
-BASE = os.path.dirname(os.path.abspath(__file__))          # panel 目录
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))   # 打包后=exe目录
 PROJ = os.path.dirname(BASE)                               # 项目根：任意盘符/任意目录名均可
 MIRROR = "https://pypi.tuna.tsinghua.edu.cn/simple"        # 依赖自动修复镜像（与 setup_env.bat 一致）
 TPL_BASE = (1620, 759)                                     # 模板采集基准窗口（改动前需重采模板）
@@ -162,7 +162,9 @@ def detect_deps():                                         # 依赖项及版本�
     out = []
     for mod, (dist, winonly) in REQ.items():
         it = {"模块": mod, "包": dist, "要求": pins.get(dist.lower()), "版本": None, "状态": "缺失"}
-        if winonly and sys.platform != "win32": it["状态"] = "跳过(非Windows)"
+        if getattr(sys, "frozen", False):                     # 打包版：依赖已随 exe 内置，frozen 下 find_spec/元数据探测不可靠
+            it["状态"] = "OK(已内置)"
+        elif winonly and sys.platform != "win32": it["状态"] = "跳过(非Windows)"
         else:
             try: find_ok = importlib.util.find_spec(mod) is not None
             except Exception: find_ok = False
@@ -332,6 +334,9 @@ def _log_append(path, lines):                              # 适配日志：追�
 
 
 def _repair(missing, acts, warns):                         # 缺依赖自动补装（无人值守，仅缺失时才触发联网）
+    if getattr(sys, "frozen", False):                      # 打包版绝不允许调用 pip：sys.executable 就是 exe 自身，会自我反复拉起
+        warns.append("打包版检测到依赖探测缺失（已内置，忽略）：%s" % "、".join(d["模块"] for d in missing))
+        return
     pkgs = ["%s==%s" % (d["包"], d["要求"]) if d.get("要求") else d["包"] for d in missing]
     try:
         r = _sub([sys.executable, "-m", "pip", "install", *pkgs, "-i", MIRROR, "--disable-pip-version-check"], timeout=600)

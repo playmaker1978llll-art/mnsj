@@ -4,7 +4,7 @@
 import json, os, sys, time, threading, queue, subprocess, ctypes, traceback
 import envadapt
 
-BASE = os.path.dirname(os.path.abspath(__file__))                # panel目录
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))   # 打包后=exe目录
 PROJ = os.path.dirname(BASE)                                     # 项目根：任意电脑上叫什么名都行(mnsj/wmsj)
 CFG = os.path.join(BASE, "config.json")
 

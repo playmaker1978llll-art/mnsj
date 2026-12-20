@@ -6,7 +6,8 @@
 日志：_hotkey.log（追加，超限自动截断；监听线程内全程 try/except，任何异常都不影响主程序）。"""
 import ctypes, os, re, threading, time
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+import sys
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(BASE, "_hotkey.log")
 DEFAULT = "f9"                                        # 默认暂停快捷键
 MODS = ("ctrl", "alt", "shift", "win")                # 修饰键（固定顺序，序列化/展示一致）

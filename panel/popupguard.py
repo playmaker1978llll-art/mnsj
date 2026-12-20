@@ -5,7 +5,8 @@
 import ctypes, os, threading, time
 from ctypes import wintypes
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+import sys
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(BASE, "_popupguard.log")
 TITLE_KEYS = ("文件恢复", "File Recovery")                 # 兼容中英文界面的“文件恢复”窗口（标题形如 "<沙盒名> - 文件恢复"）
 PROC_KEYS = ("sandman", "sbiectrl", "sbie", "sandboxie")   # 仅关闭沙盒组件自己的窗口，避免误关同名窗口

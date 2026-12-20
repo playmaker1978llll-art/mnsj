@@ -9,7 +9,8 @@ import adguard
 import pyautogui
 
 pyautogui.PAUSE = 0.02; pyautogui.FAILSAFE = False   # 自动化模式：禁用左上角紧急停止
-BASE = os.path.dirname(os.path.abspath(__file__))    # panel 目录（换电脑/换盘符自动跟随）
+import sys
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))   # 打包后=exe目录
 CFG = os.path.join(BASE, "config.json")
 FLOW_F = os.path.join(BASE, "flow.json")
 TPL = lambda n: os.path.join(capture.TPL_DIR, n + ".png")

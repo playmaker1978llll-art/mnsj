@@ -9,7 +9,8 @@
 - 日志：panel/_sched.log 记录每次调整的原因/窗口/前后优先级值。"""
 import os, time, threading
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+import sys
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 LOGF = os.path.join(BASE, "_sched.log")
 STABLE_SEC = 5           # 防抖动：候选排序连续稳定秒数
 HOLD_LOW_SEC = 35        # 招募阶段 60 秒内累计光标占用超过该秒数 → 判定"长时间占用"并降级

@@ -6,7 +6,9 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
 from PySide6.QtCore import Qt, QRect, QPoint, QSize, QTimer
 from PySide6.QtGui import QPixmap, QImage
 
-TPL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates")
+import sys
+BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+TPL_DIR = os.path.join(BASE, "templates")
 _SNAP_LK = threading.Lock()                   # 进程内互斥：抓帧期间的置顶状态不得被并发切换/覆盖（防多线程抓帧互相污染）
 NAMES = ["进入游戏", "广告关闭X", "联机大厅", "联机房间", "创建按钮", "创建沙盒房间", "地图选择", "人数滑块右端",
          "标签入口", "添加标签", "多人生成", "快建房", "标签确定", "房间创建", "招募", "沙盒联机", "互动UI", "钟表"]
