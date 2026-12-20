@@ -8,11 +8,9 @@ v1.1 健壮性加固（异常排查修复）：
 实证基准：图一(广告态) score=0.955 命中；图三(正常态) 未命中(参考最高仅0.560)，阈值0.68处零误判。"""
 import os
 import cv2, numpy as np
-import core, match
+import core, match, capture
 
-import sys
-BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-TPL = os.path.join(BASE, "templates", "广告关闭X.png")
+TPL = os.path.join(capture.TPL_DIR, "广告关闭X.png")
 THR = 0.68                      # 判定阈值（实测正常态最高0.56，裕度充足）
 ROI_TOP = 34                    # 跳过系统标题栏条带（大退按钮所在处，严格排除）
 ROI_RX, ROI_BY = 0.70, 0.32     # 右上带：x∈[0.70W, W]，y∈[34, 0.32H]

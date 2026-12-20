@@ -5,15 +5,14 @@
 3) 解除阻塞：全部窗口就绪后才开始轮流点击；按遍历顺序(默认窗口排列槽位序，可用 config.json 的
    rr_order:["5_10","9"] 指定)逐窗口 切换(激活/置顶)→防抖→定位→点击招募UI，一轮每窗口一次；
 4) 防抖：切换窗口后 0.6s 再定位点击；点击后 1.2s 再切换下一窗口；轮间节拍=max(1s, click_interval-本轮耗时)；
-5) 日志：panel/_orch.log + 面板日志——每个窗口的进度/阶段/就绪状态/每次点击执行结果；
+5) 日志：数据目录/_orch.log + 面板日志——每个窗口的进度/阶段/就绪状态/每次点击执行结果；
 6) 异常终止：等待或轮点期间任一窗口 闪退/卡住/回退/异常/到期/重启中 → 立即终止整个流程：停止全部窗口自动化，
    输出明确错误信息，绝不静默忽略（故障窗口不再被跳过继续跑）。"""
 import os, time, threading
 import match, capture, locperm
 
-import sys
-BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-LOGF = os.path.join(BASE, "_orch.log")
+import paths
+LOGF = paths.data("_orch.log")
 STABLE_SEC = 3            # 招募UI连续可见秒数（稳定判定，防抖动）
 SETTLE_SEC = 0.6          # 窗口切换(激活/置顶)后 → 定位/点击前的防抖延迟
 CLICK_GAP_SEC = 1.2       # 单窗口点击完成后 → 切换下一窗口前的防抖延迟
@@ -57,7 +56,7 @@ def bind(get_states, log=None):
 
 def start():
     threading.Thread(target=_loop, daemon=True, name="orch").start()
-    _log("多窗口执行编排已启动：阻塞等待全部窗口完成14步流程→按序轮流点击招募（详见 panel/_orch.log）")
+    _log("多窗口执行编排已启动：阻塞等待全部窗口完成14步流程→按序轮流点击招募（详见数据目录下的 _orch.log）")
 
 
 def phase():

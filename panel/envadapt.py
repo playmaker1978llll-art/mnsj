@@ -2,9 +2,10 @@
 """环境自动适配 v1.0：启动即检测 操作系统/硬件/依赖/资源 → 自动调整 config.json、资源路径与运行模式，全程无人值守。
 产物：_env_report.txt + _env_report.json（环境检测报告）、_env_adapt.log（适配结果日志）。纯标准库实现：依赖损坏时依然能跑。"""
 import ctypes, importlib.metadata as md, importlib.util, json, os, platform, re, shutil, subprocess, sys, tempfile, time
+import paths
 
-BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))   # 打包后=exe目录
-PROJ = os.path.dirname(BASE)                               # 项目根：任意盘符/任意目录名均可
+BASE = paths.DATA_DIR                                      # 可写数据根（配置/模板/日志；打包后=exe 同目录或 %APPDATA%\mnsj）
+PROJ = paths.PROJ_DIR                                      # 项目根：任意盘符/任意目录名均可
 MIRROR = "https://pypi.tuna.tsinghua.edu.cn/simple"        # 依赖自动修复镜像（与 setup_env.bat 一致）
 TPL_BASE = (1620, 759)                                     # 模板采集基准窗口（改动前需重采模板）
 REQ = {                                                    # 模块名: (pip包名, 是否仅Windows)
@@ -206,6 +207,77 @@ def _svc_dir():
     except Exception: return ""
 
 
+# ---------- 冻结运行（单文件 exe）：只关心两个外部依赖 ----------
+def find_sbie(cfg):                                        # 沙盒目录（外部依赖1）：配置记忆 → 项目内便携版 → 系统安装目录
+    for c in (cfg.get("sandboxie_dir"), os.path.join(PROJ, "Sandboxie-Plus"), _svc_dir()):
+        if c and os.path.exists(os.path.join(str(c), "Start.exe")): return str(c)
+    return ""
+
+
+def find_game(cfg):                                        # 游戏本体（外部依赖2）：配置记忆 → 项目根/上级目录的 miniworldLauncher
+    p = str(cfg.get("exe_path") or "").strip()
+    if p and os.path.exists(p): return p
+    for root in paths.PROJ_CANDIDATES:
+        q = os.path.join(root, "miniworldLauncher", "Polaris.exe")
+        if os.path.exists(q): return q
+    return ""
+
+
+def frozen_missing(cfg):                                   # 冻结版外部依赖缺失项（面板启动引导据此弹窗）
+    return {"sandboxie": not find_sbie(cfg), "game": not find_game(cfg)}
+
+
+def _frozen_ensure(cfg, cfg_path, logf, rpt):
+    """冻结运行入口：跳过 Python/venv/依赖检测（依赖已随 exe 内置，探测它们既慢又不可靠），
+    只检测 Sandboxie-Plus 与 miniworldLauncher 两个外部依赖，并补齐运行参数默认值。
+    缺失项不在控制台报错，而是交给面板弹窗引导用户选择路径并写入 config.json 记住。"""
+    t0 = time.time()
+    acts, warns = [], []
+    sbie, game = find_sbie(cfg), find_game(cfg)
+    if sbie and str(cfg.get("sandboxie_dir") or "") != sbie:
+        acts.append({"类别": "[路径适配] 沙盒目录", "变更": sbie, "说明": "已自动定位 Sandboxie-Plus（外部依赖，未打进 exe）"})
+        cfg["sandboxie_dir"] = sbie
+    if not sbie:
+        warns.append("未找到 Sandboxie-Plus（Start.exe）：把 Sandboxie-Plus 目录放在 exe 同级，或启动后按引导选择路径")
+    if game and str(cfg.get("exe_path") or "") != game:
+        acts.append({"类别": "[路径适配] 游戏EXE", "变更": game, "说明": "已自动定位迷你世界游戏本体"})
+        cfg["exe_path"] = game
+    if not game:
+        warns.append("未找到游戏本体（Polaris.exe）：把 miniworldLauncher 目录放在 exe 同级，或启动后按引导选择路径")
+    svc = _svc_running()                                   # 服务未运行只是提醒，不阻断启动
+    if svc is False:
+        warns.append("SbieSvc 服务未运行：请先运行 Sandboxie-Plus\\SandMan.exe 完成安装/启动服务")
+    for k, v in (("win_w", TPL_BASE[0]), ("win_h", TPL_BASE[1]), ("afk_w", 700), ("afk_h", 400),
+                 ("start_timeout", 90), ("click_interval", 1.0), ("max_boxes", 3), ("perf_tier", "standard")):
+        if not cfg.get(k): cfg[k] = v                     # 打包版不做硬件/尺寸探测：用模板基准尺寸兜底
+    cfg["run_mode"] = "full" if (sbie and game) else "limited"
+    try: json.dump(cfg, open(cfg_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    except OSError:
+        acts.append({"类别": "[配置写回]", "变更": "config.json 写入失败", "说明": "请确认 exe 目录可写（否则会自动改用 %APPDATA%\\mnsj）"})
+    dur = time.time() - t0
+    L = ["=" * 64, "迷你世界沙盒多开面板 · 环境检测报告（打包版 exe）", "生成时间: %s    耗时: %.2fs" % (_now(), dur), "=" * 64,
+         "[一] 运行方式 : 单文件 exe（内置 Python/依赖，无需安装环境）",
+         "[二] 外部依赖 :",
+         "     Sandboxie-Plus : %s" % (sbie or "未找到（多开不可用）"),
+         "     SbieSvc 服务   : %s" % ("运行中" if svc else ("未运行" if svc is False else "无法判定")),
+         "     游戏本体       : %s" % (game or "未找到（请在面板选择 Polaris.exe）"),
+         "[三] 数据目录 : %s" % paths.DATA_DIR,
+         "[四] 运行模式 : %s" % MODE_TXT.get(cfg["run_mode"], cfg["run_mode"])]
+    L += ["     [提醒] " + w for w in warns]
+    L += ["     %s %s —— %s" % (a["类别"], a["变更"], a["说明"]) for a in acts]
+    rpt = _out(rpt, "\n".join(L) + "\n")
+    _log_append(logf, ["", "=" * 64, "[%s] 打包版启动检测（只检查外部依赖，耗时%.2fs）" % (_now(), dur)]
+                + ["%s %s —— %s" % (a["类别"], a["变更"], a["说明"]) for a in acts]
+                + ["[提醒] " + w for w in warns])
+    summ = "就绪：运行模式=%s | Sandboxie=%s | 游戏=%s" % (MODE_TXT.get(cfg["run_mode"], cfg["run_mode"]),
+                                                       "已找到" if sbie else "缺失", "已找到" if game else "缺失")
+    slog = [summ] + ["[提醒] " + w for w in warns[:3]] + ["数据目录：%s" % paths.DATA_DIR]
+    return {"win": sys.platform == "win32", "run_mode": cfg["run_mode"], "perf_tier": cfg["perf_tier"],
+            "max_boxes": cfg["max_boxes"], "report": rpt, "report_json": "", "log": logf,
+            "actions": acts, "warnings": warns, "summary": summ, "startup_log": slog,
+            "ext": {"sbie": sbie, "game": game, "svc": svc}}
+
+
 def detect_app(cfg):                                       # 应用资源检测：游戏EXE/沙盒/版本/模板/流程
     exe = str(cfg.get("exe_path") or "").strip()
     game = exe if exe and os.path.exists(exe) else ""
@@ -385,6 +457,8 @@ def ensure(cfg_path=None):                                 # 入口：检测→�
         try: cfg = json.load(open(cfg_path, encoding="utf-8"))
         except Exception: cfg = {}
         if not isinstance(cfg, dict): cfg = {}
+        if getattr(sys, "frozen", False):                 # 打包版：跳过 Python/venv/依赖检测，只查两个外部依赖
+            return _frozen_ensure(cfg, cfg_path, logf, rpt)
         D = {"os": detect_os(), "hw": detect_hw(), "py": detect_py(), "deps": detect_deps()}
         acts, warns = [], []
         missing = [d for d in D["deps"] if d["状态"] == "缺失"]
@@ -402,7 +476,7 @@ def ensure(cfg_path=None):                                 # 入口：检测→�
                     + ["[提醒] " + w for w in warns]
                     + ["[结论] 运行模式=%s 性能档=%s 建议最大沙盒=%d；报告=%s" % (cfg["run_mode"], cfg["perf_tier"], cfg["max_boxes"], rpt)])
         summ = "适配完成：运行模式=%s | 性能档=%s | 建议最大沙盒=%d | 耗时%.2fs" % (MODE_TXT.get(cfg["run_mode"], cfg["run_mode"]), cfg["perf_tier"], cfg["max_boxes"], dur)
-        slog = [summ] + ["%s %s" % (a["类别"], a["变更"]) for a in acts if a["类别"] != "[依赖修复]"][:5] + ["[提醒] " + w for w in warns[:2]] + ["检测报告 panel\\%s | 适配日志 panel\\%s" % (os.path.basename(rpt), os.path.basename(logf))]
+        slog = [summ] + ["%s %s" % (a["类别"], a["变更"]) for a in acts if a["类别"] != "[依赖修复]"][:5] + ["[提醒] " + w for w in warns[:2]] + ["检测报告 %s | 适配日志 %s（数据目录）" % (os.path.basename(rpt), os.path.basename(logf))]
         return {"win": D["os"]["win"], "run_mode": cfg["run_mode"], "perf_tier": cfg["perf_tier"], "max_boxes": cfg["max_boxes"],
                 "report": rpt, "report_json": rptj, "log": logf, "actions": acts, "warnings": warns, "summary": summ, "startup_log": slog}
     except Exception as e:                                 # 兜底：适配层自身异常绝不影响面板启动
@@ -433,7 +507,11 @@ def abort_deps(R, err):                                    # 依赖异常：提�
         with open(os.path.join(BASE, "_crash.log"), "a", encoding="utf-8") as f:
             f.write("%s 依赖导入失败: %r\n" % (_now(), err))
     except OSError: pass
-    _dialog("面板启动失败", "依赖导入失败：%r\n\n已尝试自动修复未成功。请联网后运行 setup_env.bat 重建环境。\n详见 panel\\_env_adapt.log" % err)
+    tip = ("这是打包版 exe 的内部组件缺失（正常发布不会出现）：请重新下载完整 mnsj.exe，"
+           "或把 exe 放在非中文/非压缩包内的普通目录再试。\n详见数据目录下的 _crash.log") \
+          if getattr(sys, "frozen", False) else \
+          ("已尝试自动修复未成功。请联网后运行 setup_env.bat 重建环境。\n详见数据目录下的 _env_adapt.log")
+    _dialog("面板启动失败", "依赖导入失败：%r\n\n%s" % (err, tip))
 
 
 if __name__ == "__main__":

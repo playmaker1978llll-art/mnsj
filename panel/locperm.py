@@ -5,12 +5,11 @@
 - 权限状态机：RELEASED(默认；应用重启后必为已释放) ⇄ GRANTED(仅招募阶段授予)。
 - 自动释放：应用重启(初始即RELEASED)、退出招募阶段(房间时间到/停止/进程退出)、切换到其他业务模块(步骤流程/看守)。
 - 不干扰其他应用：不触碰系统位置服务、不占用全局位置资源；释放状态下零坐标读取、零光标操作。
-- 日志：panel/_locperm.log（获取/释放/拒绝均有据可查）。"""
+- 日志：数据目录/_locperm.log（获取/释放/拒绝均有据可查）。"""
 import os, time, threading
 
-import sys
-BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-LOGF = os.path.join(BASE, "_locperm.log")
+import paths
+LOGF = paths.data("_locperm.log")
 RECRUIT_STAGE = "挂机中"                      # 唯一允许使用预设位置的业务场景
 
 _lock = threading.Lock()

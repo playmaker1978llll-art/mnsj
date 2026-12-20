@@ -13,10 +13,10 @@ import os, json, time, threading, cv2
 import core, match, capture, popupguard, hotkey, locperm, tasksched, orch
 import adguard
 
-import sys
-BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))   # 打包后=exe目录
-CFG = os.path.join(BASE, "config.json")
-FLOW_F = os.path.join(BASE, "flow.json")
+import paths
+BASE = paths.DATA_DIR                              # 可写数据根（打包后=exe 同目录或 %APPDATA%\mnsj）
+CFG = paths.data("config.json")
+FLOW_F = paths.data("flow.json")
 TPL = lambda n: os.path.join(capture.TPL_DIR, n + ".png")
 FLOW = [                                              # 默认流程（首次自动生成 flow.json 供修改）
     {"name": "进入游戏", "tpl": "进入游戏", "act": "click", "timeout": 120},

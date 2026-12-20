@@ -1,3 +1,4 @@
+# 运行依赖（全部固定版本：本地运行与 PyInstaller 打包使用同一套依赖）
 PySide6==6.11.2
 mss==10.2.0
 opencv-python==5.0.0.93
@@ -5,3 +6,6 @@ numpy==2.4.6
 pywin32==312; sys_platform == "win32"
 pyautogui==0.9.54
 pynput==1.8.2
+
+# 打包依赖（build.bat / GitHub Actions 用；仅构建机需要，不随 exe 分发）
+pyinstaller==6.11.1

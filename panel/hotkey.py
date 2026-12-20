@@ -14,9 +14,8 @@
 import ctypes, os, re, threading, time
 from ctypes import wintypes
 
-import sys
-BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-LOG = os.path.join(BASE, "_hotkey.log")
+import paths
+LOG = paths.data("_hotkey.log")
 DEFAULT = "f9"                                        # 默认暂停快捷键
 MODS = ("ctrl", "alt", "shift", "win")                # 修饰键（固定顺序，序列化/展示一致）
 MODSET = set(MODS)

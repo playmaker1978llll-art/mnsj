@@ -6,9 +6,8 @@ from ctypes import wintypes
 try: ctypes.windll.shcore.SetProcessDpiAwareness(2)   # 每显示器DPI感知：窗口/截图/点击坐标统一为物理像素
 except Exception: ctypes.windll.user32.SetProcessDPIAware()
 
-import sys
-_PANEL = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-_PROJ = os.path.dirname(_PANEL)
+import paths
+_PANEL, _PROJ = paths.PANEL_DIR, paths.PROJ_DIR
 _S = os.path.join(_PROJ, "Sandboxie-Plus")
 
 

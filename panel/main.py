@@ -2,11 +2,11 @@
 """迷你世界沙盒多开面板 v2：仪表盘风格界面（参考设计稿：浅灰底+白色圆角卡片+柔和渐变统计卡+药丸控件+右侧设置栏）。
 顶部信息栏 + 左侧主区（统计卡/环境状态/沙盒控制/运行日志）+ 右侧栏（游戏与参数/快捷操作）。功能与旧版一致。"""
 import json, os, sys, time, threading, queue, subprocess, ctypes, traceback
-import envadapt
+import paths, envadapt
 
-BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))   # 打包后=exe目录
-PROJ = os.path.dirname(BASE)                                     # 项目根：任意电脑上叫什么名都行(mnsj/wmsj)
-CFG = os.path.join(BASE, "config.json")
+BASE = paths.DATA_DIR                                            # 可写数据根（打包后=exe 同目录或 %APPDATA%\mnsj）
+PROJ = paths.PROJ_DIR                                            # 项目根：定位 miniworldLauncher / Sandboxie-Plus
+CFG = paths.data("config.json")
 
 ENVR = envadapt.ensure(CFG)                                      # 启动即自动检测+适配（环境报告/适配日志无人值守生成）
 if ENVR["run_mode"] == "unsupported": envadapt.abort_unsupported(ENVR); sys.exit(0)
@@ -94,6 +94,55 @@ for _m in ENVR.get("startup_log", []): log("环境", _m)            # 适配结�
 if cfg["exe_path"] != _old_exe: log("环境", f"游戏EXE路径已自动修正: {_old_exe or '(空)'} → {cfg['exe_path']}")
 
 
+def _save_cfg_file():                        # 面板创建前的配置落盘（启动引导用；失败不阻断启动）
+    try:
+        json.dump(cfg, open(CFG, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+        return True
+    except Exception as e:
+        log("环境", "配置写入失败（本次运行内仍生效）：%r" % e); return False
+
+
+def _frozen_ext_setup():                     # 打包版启动引导：只检查两个外部依赖，缺失则让用户选路径并记住
+    """Sandboxie-Plus 是驱动级依赖、不能打进 exe；游戏本体属于用户资源。两者都不在 exe 内，
+    所以打包版只做这两项检测：缺失时弹窗引导选择（写入 config.json，下次启动不再问），不阻断进面板。"""
+    if not paths.FROZEN: return
+    for _ in range(4):
+        miss = envadapt.frozen_missing(cfg)
+        if not (miss["sandboxie"] or miss["game"]): break
+        if miss["sandboxie"]:
+            d = QFileDialog.getExistingDirectory(None, "选择 Sandboxie-Plus 目录（内含 Start.exe）",
+                                                 PROJ or os.path.expanduser("~"))
+            if not d: break
+            if not os.path.exists(os.path.join(d, "Start.exe")):
+                QMessageBox.warning(None, "目录不正确", "该目录下没有 Start.exe。\n请选择 Sandboxie-Plus 的安装目录或便携目录。")
+                continue
+            cfg["sandboxie_dir"] = d
+            try: core.SBIE = d
+            except Exception: pass
+            _save_cfg_file(); log("环境", "已记住 Sandboxie-Plus 目录：%s" % d)
+        if miss["game"]:
+            p, _ = QFileDialog.getOpenFileName(None, "选择迷你世界游戏本体（Polaris.exe）",
+                                               PROJ or os.path.expanduser("~"), "游戏本体 (*.exe)")
+            if not p: break
+            p = norm_exe(p)
+            if not os.path.exists(p):
+                QMessageBox.warning(None, "文件不正确", "未找到所选文件，请重新选择 Polaris.exe。")
+                continue
+            cfg["exe_path"] = p
+            _save_cfg_file(); log("环境", "已记住游戏本体路径：%s" % p)
+    miss = envadapt.frozen_missing(cfg)
+    names = [n for n, k in (("Sandboxie-Plus（Start.exe）", "sandboxie"), ("游戏本体（Polaris.exe）", "game")) if miss[k]]
+    if names:
+        QMessageBox.information(None, "仍缺少外部依赖",
+            "仍缺少：\n· " + "\n· ".join(names) +
+            "\n\n可先进入面板再补：\n· 游戏本体：把 Polaris.exe 拖到「游戏与参数」拖拽区，或点「浏览」\n"
+            "· Sandboxie-Plus：把它放在 exe 同级目录，或在面板日志提示的数据目录里改 config.json 的 sandboxie_dir\n\n"
+            "说明：沙盒依赖 Sandboxie 的驱动与服务，无法打进 exe，需要单独安装。")
+    else:
+        cfg["run_mode"] = "full"; ENVR["run_mode"] = "full"; _save_cfg_file()
+        log("环境", "外部依赖已就绪：Sandboxie-Plus 与游戏本体均已定位（路径已记住）")
+
+
 def lnk_target(p):                            # 快捷方式解析真实 exe 路径（解析失败按原路径处理，绝不因此崩溃）
     if not str(p).lower().endswith(".lnk"): return p
     try:
@@ -167,9 +216,9 @@ class Panel(QWidget):
             % str(cfg.get("input_mode") or "auto"))
         popupguard.start(log)                    # 默认随程序启动生效：自动关闭沙盒「文件恢复」弹窗（非侵入式监听）
         tasksched.bind(lambda: dict(st), steps_n=len(flow.load_flow()))   # 多窗口调度：每秒追踪全部窗口进度/阶段/光标占用
-        tasksched.start()                        # 优先级排序/防抖动/死锁保护；调整日志见 panel/_sched.log
+        tasksched.start()                        # 优先级排序/防抖动/死锁保护；调整日志见数据目录下的 _sched.log
         orch.bind(lambda: dict(st), log=log)     # 多窗口执行编排：阻塞等待全部窗口完成流程并稳定进入招募阶段
-        orch.start()                             # 全体就绪后按遍历顺序轮流切换窗口点击招募UI；日志见 panel/_orch.log
+        orch.start()                             # 全体就绪后按遍历顺序轮流切换窗口点击招募UI；日志见数据目录下的 _orch.log
 
     # ---------- 顶部信息栏 ----------
     def _header(self):
@@ -211,7 +260,7 @@ class Panel(QWidget):
     def _fill_env(self):                       # 环境状态卡内容：引擎版本/报告路径/最近提醒
         try: ver = ".".join(map(str, core._ver(os.path.join(core.sbie_home(), "Start.exe")) or []))
         except Exception: ver = ""
-        self.env_sub.setText("沙盒引擎 %s · 检测报告 panel\\_env_report.txt · 适配日志 panel\\_env_adapt.log" % (ver or "未知"))
+        self.env_sub.setText("沙盒引擎 %s · 检测报告 _env_report.txt · 适配日志 _env_adapt.log（均在数据目录）" % (ver or "未知"))
         for txt, color in (("SbieSvc 运行中", "#2FB344"), ("运行模式 " + {"full": "完整多开", "limited": "受限"}.get(ENVR.get("run_mode"), ENVR.get("run_mode", "")), "#2E6BFF")):
             lb = QLabel(txt); lb.setStyleSheet("background:#FFFFFF;color:%s;border:1px solid #E8EAEF;border-radius:12px;padding:3px 12px;font-size:11px;font-weight:600;" % color)
             self.env_badges.addWidget(lb)
@@ -706,7 +755,7 @@ class Panel(QWidget):
 
 
 if __name__ == "__main__":
-    def _crash_write(tag, t, v, tb):         # 崩溃留证：统一写 panel/_crash.log（追加）
+    def _crash_write(tag, t, v, tb):         # 崩溃留证：统一写数据目录/_crash.log（追加）
         try:
             with open(os.path.join(BASE, "_crash.log"), "a", encoding="utf-8") as f:
                 f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + tag + "".join(traceback.format_exception(t, v, tb)) + "\n")
@@ -714,7 +763,7 @@ if __name__ == "__main__":
 
     def _hook(t, v, tb):                     # 主线程未捕获异常：写崩溃日志并弹窗提示（换电脑排查用）
         _crash_write("", t, v, tb)
-        ctypes.windll.user32.MessageBoxW(0, f"{t.__name__}\n{v}\n详见 panel\\_crash.log", "面板启动失败", 0x10)
+        ctypes.windll.user32.MessageBoxW(0, f"{t.__name__}\n{v}\n详见数据目录下的 _crash.log", "面板启动失败", 0x10)
 
     def _thread_hook(args):                  # 线程内未捕获异常：只写崩溃日志（不弹窗不终止进程）
         # 说明：pythonw 无控制台，内建线程异常默认只打到 stderr 会"静默消失"；此处全部落盘便于排查
@@ -728,4 +777,5 @@ if __name__ == "__main__":
     if os.path.exists(_sm): subprocess.Popen([_sm], creationflags=0x08000000)
     app = QApplication(sys.argv)
     app.aboutToQuit.connect(lambda: hotkey.shutdown("应用退出"))            # 兜底释放：任何退出路径都不残留热键
+    _frozen_ext_setup()                                                     # 打包版：只引导 Sandboxie-Plus 与游戏本体
     w = Panel(); w.show(); sys.exit(app.exec())

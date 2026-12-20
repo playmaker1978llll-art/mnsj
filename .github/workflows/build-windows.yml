@@ -1,0 +1,54 @@
+name: build-windows
+
+# push 或打 tag 时自动构建；打 v* tag 时额外发布 Release（附带 mnsj.exe）
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write          # 发布 Release 需要写权限
+
+jobs:
+  build:
+    name: 打包 mnsj.exe（windows-latest）
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: panel/requirements.txt
+
+      - name: 安装依赖（版本固定）
+        run: python -m pip install --disable-pip-version-check -r panel/requirements.txt
+
+      - name: PyInstaller 打包（单文件 · 窗口模式）
+        run: python -m PyInstaller --noconfirm --clean --distpath dist --workpath build panel/mnsj.spec
+
+      - name: 校验产物存在
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/mnsj.exe")) { throw "未生成 dist/mnsj.exe" }
+          Get-Item "dist/mnsj.exe" | Select-Object Name, Length
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: mnsj-windows-x64
+          path: dist/mnsj.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 发布 Release（仅 tag）
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/mnsj.exe
+          generate_release_notes: true
+          fail_on_unmatched_files: true

@@ -10,10 +10,8 @@ from PySide6.QtCore import Qt, QRect, QPoint, QSize
 from PySide6.QtGui import QPixmap, QImage, QPainter, QPen, QColor
 import core, capture, match, flow
 
-import sys
-BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-TPL = os.path.join(BASE, "templates", "招募.png")
-TPL_BAK = os.path.join(BASE, "templates", "招募_内置备份.png")
+TPL = os.path.join(capture.TPL_DIR, "招募.png")
+TPL_BAK = os.path.join(capture.TPL_DIR, "招募_内置备份.png")
 THR_FLOOR = 0.78                 # 与挂机自动化一致：拒绝弱匹配误判
 ZONE = 0.55                      # 招募区约束（比例）：命中须位于窗口右下分享面板
 
